@@ -14,6 +14,7 @@ using ICSharpCode.SharpZipLib.Tar;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Firely.Fhir.Packages
@@ -22,6 +23,8 @@ namespace Firely.Fhir.Packages
     {
         internal static string PackToDisk(string path, IEnumerable<FileEntry> entries)
         {
+            var entryList = entries.ToList();
+            ensureNoDuplicatePaths(entryList);
 
             var packagefile = Path.ChangeExtension(path, ".tgz");
 
@@ -29,13 +32,15 @@ namespace Firely.Fhir.Packages
             using var gzip = new GZipOutputStream(file);
             using TarOutputStream tar = new TarOutputStream(gzip, Encoding.Default);
 
-            Write(tar, entries);
+            Write(tar, entryList);
 
             return packagefile;
         }
 
         internal static string PackToDisk(string path, FileEntry single, IEnumerable<FileEntry> entries)
         {
+            var entryList = entries.ToList();
+            ensureNoDuplicatePaths(entryList.Prepend(single));
 
             var packagefile = Path.ChangeExtension(path, ".tgz");
 
@@ -44,19 +49,22 @@ namespace Firely.Fhir.Packages
             using (TarOutputStream tar = new TarOutputStream(gzip, Encoding.Default))
             {
                 Write(tar, single);
-                Write(tar, entries);
+                Write(tar, entryList);
             }
             return packagefile;
         }
 
         internal static byte[] Pack(FileEntry single, IEnumerable<FileEntry> entries)
         {
+            var entryList = entries.ToList();
+            ensureNoDuplicatePaths(entryList.Prepend(single));
+
             var stream = new LateDisposalMemoryStream();
             using (var gzip = new GZipOutputStream(stream))
             using (TarOutputStream tar = new TarOutputStream(gzip, Encoding.Default))
             {
                 tar.Write(single);
-                tar.Write(entries);
+                tar.Write(entryList);
             }
             stream.Seek(0, SeekOrigin.Begin);
             var bytes = stream.ToArray();
@@ -66,16 +74,34 @@ namespace Firely.Fhir.Packages
 
         internal static byte[] Pack(IEnumerable<FileEntry> entries)
         {
+            var entryList = entries.ToList();
+            ensureNoDuplicatePaths(entryList);
+
             var stream = new LateDisposalMemoryStream();
             using (var gzip = new GZipOutputStream(stream))
             using (TarOutputStream tar = new TarOutputStream(gzip, Encoding.Default))
             {
-                tar.Write(entries);
+                tar.Write(entryList);
             }
             stream.Seek(0, SeekOrigin.Begin);
             var bytes = stream.ToArray();
             stream.DisposeAfter();
             return bytes;
+        }
+
+        // Write stores '\\' as '/', and case-insensitive file systems (Windows, macOS)
+        // cannot hold two paths that differ only in case, so such entries would overwrite each other.
+        private static void ensureNoDuplicatePaths(IEnumerable<FileEntry> entries)
+        {
+            var duplicates = entries
+                .Select(e => e.FilePath)
+                .GroupBy(p => p.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .SelectMany(g => g.Distinct())
+                .ToList();
+
+            if (duplicates.Count > 0)
+                throw new ArgumentException($"Package contains duplicate file paths: {string.Join(", ", duplicates)}", nameof(entries));
         }
 
         //public static void WriteManifest(TarOutputStream tar, PackageManifest manifest)
