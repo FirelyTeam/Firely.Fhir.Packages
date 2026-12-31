@@ -59,15 +59,17 @@ namespace Firely.Fhir.Packages
         /// <returns>List of file entries including an index file</returns>
         public static IEnumerable<FileEntry> AddIndexFiles(this IEnumerable<FileEntry> entries)
         {
-            var entryList = entries.ToList();
-            var folders = entries.Select(e => Path.GetDirectoryName(e.FilePath)).Where(f => f is not null).Distinct();
+            var allEntries = entries.ToList();
+            var folders = allEntries.Select(e => Path.GetDirectoryName(e.FilePath)).Where(f => f is not null).Distinct();
 
-            foreach (var folder in folders)
-            {
-                var files = entries.Where(e => Path.GetDirectoryName(e.FilePath) == folder);
-                var indexFile = IndexJsonFile.GenerateIndexFile(files, folder!);
-                entryList.Add(indexFile);
-            }
+            // An index already present in a folder is replaced by the generated one: it may be stale, and keeping both
+            // would put the same path in the package twice.
+            var entryList = allEntries.Where(e => !e.match(PackageFileNames.INDEXJSONFILE)).ToList();
+
+            var indexFiles = folders
+                .Select(folder => IndexJsonFile.GenerateIndexFile(entryList.Where(e => Path.GetDirectoryName(e.FilePath) == folder), folder!))
+                .ToList();
+            entryList.AddRange(indexFiles);
 
             return entryList;
         }
